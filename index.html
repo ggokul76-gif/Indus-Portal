@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Prior Auth Log Portal — MVP</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <meta name="description" content="Lightweight prior authorization logging portal (MVP) built with HTML, Tailwind CSS, and vanilla JavaScript. Stores data locally.">
+  <style>
+    /* Simple fade-in */
+    .fade-in { animation: fadeIn .3s ease-in; }
+    @keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
+    /* Hide number input spinners in some browsers */
+    input[type=number]::-webkit-outer-spin-button,
+    input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+    input[type=number] { -moz-appearance: textfield; }
+  </style>
+</head>
+<body class="bg-gray-50 text-gray-900">
+  <!-- Banner / HIPAA note -->
+  <div class="bg-amber-100 border-b border-amber-300 text-amber-900 text-sm p-3 text-center">
+    <strong>Prototype only.</strong> This demo stores data in your browser (LocalStorage) and is <strong>not</strong> HIPAA-compliant. Do not use real PHI.
+  </div>
+
+  <!-- Shell -->
+  <div class="max-w-7xl mx-auto px-4 py-6">
+    <header class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <div>
+        <h1 class="text-2xl font-semibold">Prior Authorization Log</h1>
+        <p class="text-sm text-gray-600">Spreadsheet-like logging, but organized. Add, filter, sort, export.</p>
+      </div>
+      <div class="flex gap-2">
+        <button id="exportBtn" class="px-3 py-2 rounded-xl bg-gray-900 text-white hover:bg-gray-800 shadow">Export CSV</button>
+        <label class="relative inline-flex items-center px-3 py-2 rounded-xl bg-white border shadow-sm cursor-pointer">
+          <input id="importFile" type="file" accept=".csv" class="absolute inset-0 opacity-0 cursor-pointer" />
+          <span class="text-sm">Import CSV</span>
+        </label>
+        <button id="seedBtn" class="px-3 py-2 rounded-xl bg-white border shadow-sm hover:bg-gray-50">Seed Sample</button>
+        <button id="clearAllBtn" class="px-3 py-2 rounded-xl bg-white border shadow-sm hover:bg-gray-50">Clear All</button>
+      </div>
+    </header>
+
+    <!-- Filters & Search -->
+    <section class="mt-6 grid grid-cols-1 md:grid-cols-12 gap-3">
+      <div class="md:col-span-4">
+        <label class="block text-xs font-medium text-gray-700 mb-1">Search (patient, payer, drug, notes)</label>
+        <input id="searchInput" type="text" placeholder="Type to search..." class="w-full rounded-xl border-gray-300 focus:ring-2 focus:ring-gray-900 focus:border-gray-900" />
+      </div>
+      <div class="md:col-span-2">
+        <label class="block text-xs font-medium text-gray-700 mb-1">Status</label>
+        <select id="statusFilter" class="w-full rounded-xl border-gray-300 focus:ring-2 focus:ring-gray-900 focus:border-gray-900">
+          <option value="">All</option>
+          <option>Open</option>
+          <option>Submitted</option>
+          <option>Pending</option>
+          <option>Approved</option>
+          <option>Denied</option>
+        </select>
+      </div>
+      <div class="md:col-span-2">
+        <label class="block text-xs font-medium text-gray-700 mb-1">Priority</label>
+        <select id="priorityFilter" class="w-full rounded-xl border-gray-300 focus:ring-2 focus:ring-gray-900 focus:border-gray-900">
+          <option value="">All</option>
+          <option>Routine</option>
+          <option>Urgent</option>
+        </select>
+      </div>
+      <div class="md:col-span-2">
+        <label class="block text-xs font-medium text-gray-700 mb-1">Payer</label>
+        <input id="payerFilter" type="text" placeholder="Filter by payer..." class="w-full rounded-xl border-gray-300 focus:ring-2 focus:ring-gray-900 focus:border-gray-900" />
+      </div>
+      <div class="md:col-span-2 flex items-end">
+        <button id="resetFiltersBtn" class="w-full px-3 py-2 rounded-xl bg-white border shadow-sm hover:bg-gray-50">Reset</button>
+      </div>
+    </section>
+
+    <!-- Dashboard Cards -->
+    <section class="mt-6 grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div class="bg-white rounded-2xl p-4 shadow-sm border">
+        <div class="text-xs text-gray-500">Total Cases</div>
+        <div id="kpiTotal" class="text-2xl font-semibold">0</div>
+      </div>
+      <div class="bg-white rounded-2xl p-4 shadow-sm border">
+        <div class="text-xs text-gray-500">Approved</div>
+        <div id="kpiApproved" class="text-2xl font-semibold">0</div>
+      </div>
+      <div class="bg-white rounded-2xl p-4 shadow-sm border">
+        <div class="text-xs text-gray-500">Denied</div>
+        <div id="kpiDenied" class="text-2xl font-semibold">0</div>
+      </div>
+      <div class="bg-white rounded-2xl p-4 shadow-sm border">
+        <div class="text-xs text-gray-500">Approval Rate</div>
+        <div class="text-2xl font-semibold"><span id="kpiApprovalRate">0</span>%</div>
+      </div>
+    </section>
+
+    <!-- Add / Edit Form -->
+    <section class="mt-6 bg-white rounded-2xl border shadow-sm p-4">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-lg font-semibold">Add / Edit Case</h2>
+        <button id="newCaseBtn" class="px-3 py-2 rounded-xl bg-gray-900 text-white hover:bg-gray-800">New Case</button>
+      </div>
+      <form id="caseForm" class="grid grid-cols-1 md:grid-cols-12 gap-3">
+        <input type="hidden" id="caseId" />
+        <div class="md:col-span-2">
+          <label class="block text-xs font-medium mb-1">Patient ID</label>
+          <input id="patientId" class="w-full rounded-xl border-gray-300" placeholder="e.g., PT-1042" required />
+        </div>
+        <div class="md:col-span-3">
+          <label class="block text-xs font-medium mb-1">Patient Name</label>
+          <input id="patientName" class="w-full rounded-xl border-gray-300" placeholder="Demo only — no PHI" />
+        </div>
+        <div class="md:col-span-2">
+          <label class="block text-xs font-medium mb-1">Payer</label>
+          <input id="payer" class="w-full rounded-xl border-gray-300" placeholder="e.g., Aetna" />
+        </div>
+        <div class="md:col-span-2">
+          <label class="block text-xs font-medium mb-1">Member ID</label>
+          <input id="memberId" class="w-full rounded-xl border-gray-300" placeholder="e.g., 12345" />
+        </div>
+        <div class="md:col-span-3">
+          <label class="block text-xs font-medium mb-1">Drug / Procedure</label>
+          <input id="service" class="w-full rounded-xl border-gray-300" placeholder="e.g., Ozempic" />
+        </div>
+        <div class="md:col-span-2">
+          <label class="block text-xs font-medium mb-1">Priority</label>
+          <select id="priority" class="w-full rounded-xl border-gray-300">
+            <option>Routine</option>
+            <option>Urgent</option>
+          </select>
+        </div>
+        <div class="md:col-span-2">
+          <label class="block text-xs font-medium mb-1">Request Date</label>
+          <input id="requestDate" type="date" class="w-full rounded-xl border-gray-300" />
+        </div>
+        <div class="md:col-span-2">
+          <label class="block text-xs font-medium mb-1">Status</label>
+          <select id="status" class="w-full rounded-xl border-gray-300">
+            <option>Open</option>
+            <option>Submitted</option>
+            <option>Pending</option>
+            <option>Approved</option>
+            <option>Denied</option>
+          </select>
+        </div>
+        <div class="md:col-span-2">
+          <label class="block text-xs font-medium mb-1">Decision Date</label>
+          <input id="decisionDate" type="date" class="w-full rounded-xl border-gray-300" />
+        </div>
+        <div class="md:col-span-12">
+          <label class="block text-xs font-medium mb-1">Notes</label>
+          <textarea id="notes" rows="2" class="w-full rounded-xl border-gray-300" placeholder="Key updates, payer responses, missing docs..."></textarea>
+        </div>
+        <div class="md:col-span-12 flex gap-2">
+          <button class="px-3 py-2 rounded-xl bg-gray-900 text-white hover:bg-gray-800" type="submit">Save</button>
+          <button id="resetFormBtn" class="px-3 py-2 rounded-xl bg-white border shadow-sm" type="button">Reset</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Table -->
+    <section class="mt-6 bg-white rounded-2xl border shadow-sm">
+      <div class="p-4 flex items-center justify-between">
+        <h2 class="text-lg font-semibold">Cases</h2>
+        <div class="text-sm text-gray-500"><span id="rowCount">0</span> rows</div>
+      </div>
+      <div class="overflow-auto">
+        <table class="min-w-full text-sm">
+          <thead class="bg-gray-100 text-gray-700 sticky top-0">
+            <tr>
+              <th class="px-3 py-2 text-left cursor-pointer" data-sort="patientId">Patient ID</th>
+              <th class="px-3 py-2 text-left cursor-pointer" data-sort="patientName">Patient</th>
+              <th class="px-3 py-2 text-left cursor-pointer" data-sort="payer">Payer</th>
+              <th class="px-3 py-2 text-left cursor-pointer" data-sort="memberId">Member ID</th>
+              <th class="px-3 py-2 text-left cursor-pointer" data-sort="service">Drug/Proc</th>
+              <th class="px-3 py-2 text-left cursor-pointer" data-sort="priority">Priority</th>
+              <th class="px-3 py-2 text-left cursor-pointer" data-sort="requestDate">Requested</th>
+              <th class="px-3 py-2 text-left cursor-pointer" data-sort="status">Status</th>
+              <th class="px-3 py-2 text-left cursor-pointer" data-sort="decisionDate">Decision</th>
+              <th class="px-3 py-2 text-left">TAT (days)</th>
+              <th class="px-3 py-2 text-left">Notes</th>
+              <th class="px-3 py-2 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="tableBody" class="divide-y"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer class="mt-10 text-center text-xs text-gray-500">
+      Built with HTML + Tailwind + JavaScript. Local-only MVP.
+    </footer>
+  </div>
+
+  <script>
+    // ===== Simple LocalStorage DB =====
+    const STORAGE_KEY = 'pa_cases_v1';
+
+    function loadCases() {
+      try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || []; }
+      catch { return []; }
+    }
+    function saveCases(cases) { localStorage.setItem(STORAGE_KEY, JSON.stringify(cases)); }
+    function uid() { return 'c_' + Math.random().toString(36).slice(2, 9); }
+
+    let CASES = loadCases();
+    let currentSort = { key: 'requestDate', dir: 'desc' };
+
+    // ===== Utilities =====
+    const el = id => document.getElementById(id);
+    const fmt = {
+      date: (v) => v ? new Date(v + 'T00:00:00').toLocaleDateString() : '',
+      daysBetween: (start, end) => {
+        if (!start || !end) return '';
+        const a = new Date(start), b = new Date(end);
+        const ms = b - a; if (isNaN(ms)) return '';
+        return Math.round(ms / (1000*60*60*24));
+      }
+    };
+
+    // ===== Rendering =====
+    function render() {
+      const search = el('searchInput').value.trim().toLowerCase();
+      const fStatus = el('statusFilter').value;
+      const fPriority = el('priorityFilter').value;
+      const fPayer = el('payerFilter').value.trim().toLowerCase();
+
+      let rows = CASES.filter(r => {
+        const hay = `${r.patientId} ${r.patientName} ${r.payer} ${r.memberId} ${r.service} ${r.notes}`.toLowerCase();
+        const okSearch = !search || hay.includes(search);
+        const okStatus = !fStatus || r.status === fStatus;
+        const okPriority = !fPriority || r.priority === fPriority;
+        const okPayer = !fPayer || (r.payer||'').toLowerCase().includes(fPayer);
+        return okSearch && okStatus && okPriority && okPayer;
+      });
+
+      // sort
+      rows.sort((a,b) => {
+        const k = currentSort.key; const dir = currentSort.dir === 'asc' ? 1 : -1;
+        const av = (a[k]||'').toString().toLowerCase();
+        const bv = (b[k]||'').toString().toLowerCase();
+        if (k.includes('Date')) {
+          return (new Date(av) - new Date(bv)) * dir;
+        }
+        if (av < bv) return -1*dir; if (av > bv) return 1*dir; return 0;
+      });
+
+      // KPIs
+      const total = rows.length;
+      const approved = rows.filter(r => r.status==='Approved').length;
+      const denied = rows.filter(r => r.status==='Denied').length;
+      const rate = total ? Math.round((approved/total)*100) : 0;
+      el('kpiTotal').textContent = total;
+      el('kpiApproved').textContent = approved;
+      el('kpiDenied').textContent = denied;
+      el('kpiApprovalRate').textContent = rate;
+
+      // Table
+      el('rowCount').textContent = rows.length;
+      const tbody = el('tableBody');
+      tbody.innerHTML = '';
+      for (const r of rows) {
+        const tr = document.createElement('tr');
+        tr.className = 'hover:bg-gray-50';
+        tr.innerHTML = `
+          <td class="px-3 py-2">${r.patientId||''}</td>
+          <td class="px-3 py-2">${r.patientName||''}</td>
+          <td class="px-3 py-2">${r.payer||''}</td>
+          <td class="px-3 py-2">${r.memberId||''}</td>
+          <td class="px-3 py-2">${r.service||''}</td>
+          <td class="px-3 py-2">${badge(r.priority||'Routine','priority')}</td>
+          <td class="px-3 py-2">${fmt.date(r.requestDate)}</td>
+          <td class="px-3 py-2">${badge(r.status||'Open','status')}</td>
+          <td class="px-3 py-2">${fmt.date(r.decisionDate)}</td>
+          <td class="px-3 py-2">${fmt.daysBetween(r.requestDate, r.decisionDate)}</td>
+          <td class="px-3 py-2 max-w-xs truncate" title="${(r.notes||'').replace(/"/g,'&quot;')}">${r.notes||''}</td>
+          <td class="px-3 py-2 text-right">
+            <button class="text-gray-700 hover:underline mr-2" data-act="edit" data-id="${r.id}">Edit</button>
+            <button class="text-red-600 hover:underline" data-act="del" data-id="${r.id}">Delete</button>
+          </td>`;
+        tbody.appendChild(tr);
+      }
+    }
+
+    function badge(value, type) {
+      const map = {
+        status: {
+          Open: 'bg-gray-100 text-gray-800',
+          Submitted: 'bg-blue-100 text-blue-800',
+          Pending: 'bg-amber-100 text-amber-800',
+          Approved: 'bg-emerald-100 text-emerald-800',
+          Denied: 'bg-rose-100 text-rose-800'
+        },
+        priority: {
+          Routine: 'bg-gray-100 text-gray-800',
+          Urgent: 'bg-purple-100 text-purple-800'
+        }
+      };
+      const cls = (map[type] && map[type][value]) || 'bg-gray-100 text-gray-800';
+      return `<span class="px-2 py-1 rounded-full text-xs ${cls}">${value}</span>`;
+    }
+
+    // ===== Form Handling =====
+    el('caseForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const data = {
+        id: el('caseId').value || uid(),
+        patientId: el('patientId').value.trim(),
+        patientName: el('patientName').value.trim(),
+        payer: el('payer').value.trim(),
+        memberId: el('memberId').value.trim(),
+        service: el('service').value.trim(),
+        priority: el('priority').value,
+        requestDate: el('requestDate').value,
+        status: el('status').value,
+        decisionDate: el('decisionDate').value,
+        notes: el('notes').value.trim()
+      };
+      const idx = CASES.findIndex(r => r.id === data.id);
+      if (idx >= 0) CASES[idx] = data; else CASES.push(data);
+      saveCases(CASES);
+      resetForm();
+      render();
+    });
+
+    function resetForm() {
+      el('caseId').value = '';
+      el('caseForm').reset();
+      el('status').value = 'Open';
+      el('priority').value = 'Routine';
+    }
+
+    el('resetFormBtn').addEventListener('click', resetForm);
+    el('newCaseBtn').addEventListener('click', resetForm);
+
+    // Row actions (edit/delete)
+    el('tableBody').addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      const id = btn.getAttribute('data-id');
+      const act = btn.getAttribute('data-act');
+      if (act === 'del') {
+        CASES = CASES.filter(r => r.id !== id);
+        saveCases(CASES); render();
+      } else if (act === 'edit') {
+        const r = CASES.find(x => x.id === id); if (!r) return;
+        el('caseId').value = r.id;
+        el('patientId').value = r.patientId||'';
+        el('patientName').value = r.patientName||'';
+        el('payer').value = r.payer||'';
+        el('memberId').value = r.memberId||'';
+        el('service').value = r.service||'';
+        el('priority').value = r.priority||'Routine';
+        el('requestDate').value = r.requestDate||'';
+        el('status').value = r.status||'Open';
+        el('decisionDate').value = r.decisionDate||'';
+        el('notes').value = r.notes||'';
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    });
+
+    // Filters
+    ['searchInput','statusFilter','priorityFilter','payerFilter'].forEach(id => {
+      el(id).addEventListener('input', render);
+      el(id).addEventListener('change', render);
+    });
+    el('resetFiltersBtn').addEventListener('click', () => {
+      el('searchInput').value = '';
+      el('statusFilter').value = '';
+      el('priorityFilter').value = '';
+      el('payerFilter').value = '';
+      render();
+    });
+
+    // Sorting by header click
+    document.querySelectorAll('th[data-sort]').forEach(th => {
+      th.addEventListener('click', () => {
+        const key = th.getAttribute('data-sort');
+        if (currentSort.key === key) {
+          currentSort.dir = currentSort.dir === 'asc' ? 'desc' : 'asc';
+        } else {
+          currentSort.key = key; currentSort.dir = 'asc';
+        }
+        render();
+      });
+    });
+
+    // Export CSV
+    el('exportBtn').addEventListener('click', () => {
+      const headers = ['id','patientId','patientName','payer','memberId','service','priority','requestDate','status','decisionDate','notes'];
+      const lines = [headers.join(',')];
+      for (const r of CASES) {
+        const row = headers.map(h => {
+          let v = (r[h]||'').toString();
+          v = v.replaceAll('"','""');
+          if (v.includes(',') || v.includes('"') || v.includes('\n')) v = '"' + v + '"';
+          return v;
+        }).join(',');
+        lines.push(row);
+      }
+      const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'prior_auth_cases.csv'; a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    // Import CSV
+    el('importFile').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const text = reader.result; const lines = text.split(/\r?\n/).filter(Boolean);
+        const headers = lines.shift().split(',').map(h => h.trim().replace(/^\uFEFF/,''));
+        const idx = (h) => headers.indexOf(h);
+        for (const line of lines) {
+          const cells = parseCsvLine(line);
+          const r = {
+            id: cells[idx('id')] || uid(),
+            patientId: cells[idx('patientId')]||'',
+            patientName: cells[idx('patientName')]||'',
+            payer: cells[idx('payer')]||'',
+            memberId: cells[idx('memberId')]||'',
+            service: cells[idx('service')]||'',
+            priority: cells[idx('priority')]||'Routine',
+            requestDate: cells[idx('requestDate')]||'',
+            status: cells[idx('status')]||'Open',
+            decisionDate: cells[idx('decisionDate')]||'',
+            notes: cells[idx('notes')]||''
+          };
+          const ex = CASES.findIndex(x => x.id === r.id);
+          if (ex >= 0) CASES[ex] = r; else CASES.push(r);
+        }
+        saveCases(CASES); render();
+        e.target.value = '';
+      };
+      reader.readAsText(file);
+    });
+
+    function parseCsvLine(line) {
+      const out = []; let cur = ''; let inQ = false;
+      for (let i=0;i<line.length;i++) {
+        const ch = line[i];
+        if (inQ) {
+          if (ch === '"' && line[i+1] === '"') { cur += '"'; i++; }
+          else if (ch === '"') { inQ = false; }
+          else cur += ch;
+        } else {
+          if (ch === ',') { out.push(cur); cur=''; }
+          else if (ch === '"') { inQ = true; }
+          else cur += ch;
+        }
+      }
+      out.push(cur); return out;
+    }
+
+    // Seed sample data
+    el('seedBtn').addEventListener('click', () => {
+      const sample = [
+        {patientId:'PT-1001',patientName:'John D',payer:'Aetna',memberId:'AET123',service:'Ozempic',priority:'Routine',requestDate:'2025-08-01',status:'Submitted',decisionDate:'',notes:'Sent clinicals; awaiting review.'},
+        {patientId:'PT-1002',patientName:'Mary K',payer:'Cigna',memberId:'CIG455',service:'MRI Knee',priority:'Urgent',requestDate:'2025-08-03',status:'Approved',decisionDate:'2025-08-06',notes:'Approved after peer-to-peer.'},
+        {patientId:'PT-1003',patientName:'Sam P',payer:'UHC',memberId:'UHC789',service:'Humira',priority:'Routine',requestDate:'2025-07-28',status:'Denied',decisionDate:'2025-08-02',notes:'Denied for step therapy; appeal planned.'},
+        {patientId:'PT-1004',patientName:'Rita S',payer:'Anthem',memberId:'ANT222',service:'CT Abdomen',priority:'Routine',requestDate:'2025-08-05',status:'Pending',decisionDate:'',notes:'Need doc progress notes.'}
+      ].map(x => ({ id: uid(), ...x }));
+      CASES = sample; saveCases(CASES); render();
+    });
+
+    // Clear all
+    el('clearAllBtn').addEventListener('click', () => {
+      if (!confirm('Delete all cases from this browser?')) return;
+      CASES = []; saveCases(CASES); render();
+    });
+
+    // Init
+    render();
+  </script>
+</body>
+</html>
